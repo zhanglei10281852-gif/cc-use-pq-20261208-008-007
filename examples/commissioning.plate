@@ -1,0 +1,28 @@
+# Synthetic laminated data-center cooling coupon.
+grid 192 128 .64 .48 .012
+initial 25
+substrate 165 2300000
+clock .08 .27 1.25 1e-11 350
+tile .14 .08 .34 .39 215 2600000
+tile .36 .14 .53 .42 88 1850000
+probe edge .02 .18 .10 .29 25.15
+probe rack .16 .14 .29 .33 25.85
+probe second .41 .20 .51 .34 25.3
+phase 0
+side west film 23 490
+side east film 11 750
+side south flux -5
+load first .155 .125 .32 .34 940
+load second .4 .16 .51 .36 380
+phase .41
+side west film 23 490
+side east film 13 620
+side south flux -5
+load first .155 .125 .32 .34 1040
+load second .4 .16 .51 .36 760
+phase .76
+side west film 23 490
+side east film 10 840
+side south flux -5
+load first .155 .125 .32 .34 320
+load second .4 .16 .51 .36 260
