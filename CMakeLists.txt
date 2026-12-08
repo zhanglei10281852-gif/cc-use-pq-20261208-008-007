@@ -29,14 +29,15 @@ add_library(thermal_core
   src/advance/run.cpp
   src/runlog/monitor.cpp
   src/runlog/archive.cpp
-  src/runlog/csv.cpp)
+  src/runlog/csv.cpp
+  src/runlog/journal.cpp)
 target_include_directories(thermal_core PUBLIC include)
 add_executable(coldplate app/coldplate.cpp)
 target_link_libraries(coldplate PRIVATE thermal_core)
 
 include(CTest)
 if(BUILD_TESTING)
-  foreach(suite model reference operations)
+  foreach(suite model reference operations journal)
     add_executable(test_${suite} tests/${suite}.cpp)
     target_link_libraries(test_${suite} PRIVATE thermal_core)
     add_test(NAME ${suite} COMMAND test_${suite})

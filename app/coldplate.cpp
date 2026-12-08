@@ -1,4 +1,5 @@
 #include "thermal/inspection.hpp"
+#include "thermal/journal.hpp"
 #include "thermal/run.hpp"
 #include <charconv>
 #include <filesystem>
@@ -21,11 +22,12 @@ namespace fs = std::filesystem;
 constexpr std::string_view usage =
     "Usage: coldplate inspect CASE\n"
     "       coldplate verify CASE CHECKPOINT\n"
+    "       coldplate export CASE JOURNAL [CSV|-]\n"
     "       coldplate run CASE [--csv PATH] [--field PATH] [--checkpoint PATH]\n"
-    "                           [--resume PATH] [--frames COUNT]\n";
+    "                           [--resume PATH] [--journal PATH] [--frames COUNT]\n";
 
 struct Outputs {
-    fs::path csv, field, checkpoint, resume;
+    fs::path csv, field, checkpoint, resume, journal;
     std::optional<std::size_t> frames;
 };
 
@@ -53,6 +55,7 @@ Outputs options(int argc, char** argv) {
         else if (flag == "--field") target = &result.field;
         else if (flag == "--checkpoint") target = &result.checkpoint;
         else if (flag == "--resume") target = &result.resume;
+        else if (flag == "--journal") target = &result.journal;
         else throw std::invalid_argument("unknown option " + std::string(flag));
         if (!target->empty()) throw std::invalid_argument("repeated option " + std::string(flag));
         *target = fs::path(argv[i + 1]);
@@ -67,6 +70,15 @@ bool same_file(const fs::path& a, const fs::path& b) {
 }
 
 void check_paths(const fs::path& input, const Outputs& out) {
+    if (!out.journal.empty()) {
+        // The journal is itself the durable report and the recovery state:
+        // the legacy independent outputs would split one identity across files.
+        if (!out.csv.empty() || !out.checkpoint.empty() || !out.resume.empty())
+            throw std::invalid_argument("--journal manages reports and recovery on its own");
+        if (same_file(input, out.journal)) throw std::invalid_argument("journal aliases case file");
+        if (same_file(out.field, out.journal))
+            throw std::invalid_argument("field output aliases journal");
+    }
     const fs::path sinks[] = {out.csv, out.field, out.checkpoint};
     for (std::size_t first = 0; first < std::size(sinks); ++first) {
         if (same_file(input, sinks[first])) throw std::invalid_argument("output aliases case file");
@@ -111,6 +123,27 @@ void check_output(std::ofstream& file, const char* message) {
 void run_simulation(const fs::path& input, const Outputs& settings) {
     check_paths(input, settings);
     thermal::Run run(load(input));
+
+    if (!settings.journal.empty()) {
+        thermal::DurableJournal journal(settings.journal, run.config());
+        const bool fresh = !journal.has_state();
+        if (!fresh) run.resume(journal.committed());
+        if (fresh && !run.done()) journal.publish(run); // frame 0 of a new identity
+        const auto limit = settings.frames.value_or(thermal::max_steps);
+        for (std::size_t emitted = 0; emitted < limit && !run.done(); ++emitted) {
+            run.next();
+            journal.publish(run);
+        }
+        if (!settings.field.empty()) {
+            std::ofstream field(settings.field);
+            if (!field) throw std::runtime_error("cannot open field output");
+            thermal::write_field(field, run);
+            check_output(field, "cannot close field output");
+        }
+        summarize(run);
+        return;
+    }
+
     if (!settings.resume.empty()) restore(run, settings.resume);
 
     std::ofstream output;
@@ -162,6 +195,17 @@ int main(int argc, char** argv) {
             thermal::Run run(load(input));
             restore(run, argv[3]);
             summarize(run);
+        } else if (action == "export" && (argc == 4 || argc == 5)) {
+            const auto scenario = load(input);
+            if (argc == 4 || std::string_view(argv[4]) == "-") {
+                thermal::export_journal_csv(std::cout, argv[3], scenario);
+            } else {
+                std::ofstream csv(argv[4], std::ios::binary | std::ios::trunc);
+                if (!csv) throw std::runtime_error("cannot open CSV export output");
+                thermal::export_journal_csv(csv, argv[3], scenario);
+                csv.close();
+                if (!csv) throw std::runtime_error("cannot close CSV export output");
+            }
         } else if (action == "run") {
             run_simulation(input, options(argc, argv));
         } else {

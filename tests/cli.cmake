@@ -46,3 +46,77 @@ list(GET field 1 first_cell)
 if(NOT first_cell MATCHES "^0,")
   message(FATAL_ERROR "final field does not start at first cell")
 endif()
+
+# --- Durable journal: interruptions at two points, byte-identical recovery ---
+file(REMOVE "${WORK}/trace.jnl")
+command_ok(run "${CASE_FILE}" --journal "${WORK}/trace.jnl" --frames 2)
+command_ok(export "${CASE_FILE}" "${WORK}/trace.jnl" "${WORK}/partial.csv")
+file(STRINGS "${WORK}/partial.csv" partial_rows)
+list(LENGTH partial_rows partial_count)
+# Header plus confirmed frames 0, 1 and 2: nothing unconfirmed is visible.
+if(NOT partial_count EQUAL 4)
+  message(FATAL_ERROR "journal export exposed the wrong number of confirmed rows")
+endif()
+file(STRINGS "${WORK}/trace.jnl" journal_lines)
+list(FILTER journal_lines INCLUDE REGEX "^commit ")
+list(LENGTH journal_lines commit_count)
+if(NOT commit_count EQUAL 3)
+  message(FATAL_ERROR "journal did not commit exactly the first three frames")
+endif()
+
+# Interruption 1: a torn partial line (no terminating newline), never committed.
+file(APPEND "${WORK}/trace.jnl" "frame 3\nat 3 0.81 24576 3\npartial-no-newline")
+command_ok(run "${CASE_FILE}" --journal "${WORK}/trace.jnl" --frames 1)
+if(NOT last_log MATCHES "frame 3 ")
+  message(FATAL_ERROR "journal did not resume at the last confirmed frame")
+endif()
+
+# Interruption 2: a complete frame whose commit digest can never verify.
+file(APPEND "${WORK}/trace.jnl" "frame 4\nat 4 1.08 24576 3\ncommit 0000000000000000\n")
+command_ok(run "${CASE_FILE}" --journal "${WORK}/trace.jnl")
+if(NOT last_log MATCHES "frame 5 ")
+  message(FATAL_ERROR "journal did not reach the final report after recovery")
+endif()
+command_ok(export "${CASE_FILE}" "${WORK}/trace.jnl" "${WORK}/journal.csv")
+file(STRINGS "${WORK}/journal.csv" journal_rows)
+if(NOT full STREQUAL journal_rows)
+  message(FATAL_ERROR "recovered journal CSV is not byte-identical to continuous CSV")
+endif()
+
+# The legacy independent sinks must be refused next to a journal.
+execute_process(COMMAND "${TOOL}" run "${CASE_FILE}" --journal "${WORK}/trace.jnl"
+                --csv "${WORK}/nope.csv"
+                RESULT_VARIABLE code OUTPUT_QUIET ERROR_VARIABLE log)
+if(code EQUAL 0)
+  message(FATAL_ERROR "journal accepted an independent CSV sink")
+endif()
+
+if(ENFORCE_RSS)
+  # A long history must not raise the ordinary-build peak: reopening streams
+  # the journal and keeps only the last confirmed frame.
+  file(REMOVE "${WORK}/long.jnl" "${WORK}/long-all.csv" "${WORK}/long-export.csv")
+  file(WRITE "${WORK}/long.plate"
+"grid 24 16 .48 .32 .01\ninitial 25\nsubstrate 165 2300000\nclock .05 .05 8.0 1e-11 300\nprobe p .02 .05 .12 .15 25.2\nphase 0\nside west film 23 400\nload first .1 .1 .3 .25 600\n")
+  command_ok(run "${WORK}/long.plate" --journal "${WORK}/long.jnl" --frames 80)
+  if(NOT last_log MATCHES "peak_rss_kib ([0-9]+)")
+    message(FATAL_ERROR "long journal run memory observation missing")
+  endif()
+  set(first_peak "${CMAKE_MATCH_1}")
+  command_ok(run "${WORK}/long.plate" --journal "${WORK}/long.jnl" --frames 40)
+  if(NOT last_log MATCHES "peak_rss_kib ([0-9]+)")
+    message(FATAL_ERROR "long journal resume memory observation missing")
+  endif()
+  set(resume_peak "${CMAKE_MATCH_1}")
+  if(resume_peak GREATER first_peak OR resume_peak GREATER 32768)
+    message(FATAL_ERROR "journal resume peak ${resume_peak} KiB grew with history")
+  endif()
+  command_ok(run "${WORK}/long.plate" --journal "${WORK}/long.jnl")
+  command_ok(run "${WORK}/long.plate" --csv "${WORK}/long-all.csv")
+  command_ok(export "${WORK}/long.plate" "${WORK}/long.jnl" "${WORK}/long-export.csv")
+  execute_process(COMMAND "${CMAKE_COMMAND}" -E compare_files
+                  "${WORK}/long-all.csv" "${WORK}/long-export.csv"
+                  RESULT_VARIABLE compare_code)
+  if(NOT compare_code EQUAL 0)
+    message(FATAL_ERROR "long-history journal export differs from continuous CSV")
+  endif()
+endif()

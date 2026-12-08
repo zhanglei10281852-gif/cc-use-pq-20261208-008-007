@@ -1,6 +1,6 @@
 #include "thermal/run.hpp"
+#include "digest.hpp"
 #include <algorithm>
-#include <cstdint>
 #include <fstream>
 #include <iomanip>
 #include <limits>
@@ -14,24 +14,7 @@ namespace {
 constexpr auto precision = std::numeric_limits<double>::max_digits10;
 constexpr std::size_t block = 32;
 
-class Integrity {
-public:
-    void line(const std::string& bytes) {
-        for (unsigned char byte : bytes) mix(byte);
-        mix('\n');
-    }
-    std::string digest() const {
-        std::ostringstream out;
-        out << std::hex << std::setw(16) << std::setfill('0') << sum_;
-        return out.str();
-    }
-private:
-    void mix(unsigned char byte) {
-        sum_ ^= byte;
-        sum_ *= 1099511628211ull;
-    }
-    std::uint64_t sum_ = 14695981039346656037ull;
-};
+using detail::Integrity;
 
 class Writer {
 public:
